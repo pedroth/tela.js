@@ -60,6 +60,7 @@ async (canvas, logger) => {
         Triangle.builder()
             .positions(Vec3(0, 1, -1), Vec3(0, 2, -1), Vec3(0, 1.5, 1))
             .name("triangle")
+            .radius(0.1)
             .build()
     );
 

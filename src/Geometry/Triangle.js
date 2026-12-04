@@ -54,43 +54,46 @@ export default class Triangle {
         return this.boundingBox;
     }
 
+    closestPoint(p) {
+        if (!this.isDegenerate) {
+            const alpha = this.getBarycentricCoords(p);
+            if (alpha.x >= 0 && alpha.y >= 0 && alpha.z >= 0) {
+                return this.positions[0]
+                    .add(this.tangents[0].scale(alpha.x))
+                    .add(this.tangents[1].scale(alpha.y));
+            }
+        }
+
+        let closest;
+        let minDistance = Infinity;
+        for (let i = 0; i < this.edges.length; i++) {
+            const edge = this.edges[i];
+            const lengthSquared = edge.dot(edge);
+            const t = lengthSquared === 0 ? 0 :
+                Math.max(0, Math.min(1, edge.dot(p.sub(this.positions[i])) / lengthSquared));
+            const point = this.positions[i].add(edge.scale(t));
+            const distance = p.sub(point).squareLength();
+            if (distance < minDistance) {
+                minDistance = distance;
+                closest = point;
+            }
+        }
+        return closest;
+    }
+
     distanceToPoint(p) {
-        let alpha = this.getBarycentricCoords(p).map(x => Math.max(0, x));
-        const sum = alpha.fold((e, x) => e + x, 0);
-
-        // if (sum === 1) {
-        //     const r0 = p.sub(this.positions[0]);
-        //     const r1 = p.sub(this.positions[1]);
-        //     const r2 = p.sub(this.positions[2]);
-        //     return -Math.min(
-        //         r0.sub(this.edges[0].scale(this.edges[0].dot(r0) / this.edges[0].dot(this.edges[0]))).length(),
-        //         r1.sub(this.edges[1].scale(this.edges[1].dot(r1) / this.edges[1].dot(this.edges[1]))).length(),
-        //         r2.sub(this.edges[2].scale(this.edges[2].dot(r2) / this.edges[2].dot(this.edges[2]))).length()
-        //     )
-        // }
-
-        alpha = alpha.scale(1 / sum);
-        const pointOnTriangle = this.positions[0]
-            .add(
-                this.tangents[0].scale(alpha.x)
-                    .add(this.tangents[1].scale(alpha.y))
-            );
-        return p.sub(pointOnTriangle).length() - this.radius;
+        return p.sub(this.closestPoint(p)).length() - this.radius;
     }
 
     normalToPoint(p) {
         if (this.radius === 0) {
             return this.faceNormal;
         }
-        const epsilon = 1e-6;
-        const f = this.distanceToPoint(p);
-        const sign = Math.sign(f);
-        const grad = Vec3(
-            this.distanceToPoint(p.add(Vec3(epsilon, 0, 0))) - f,
-            this.distanceToPoint(p.add(Vec3(0, epsilon, 0))) - f,
-            this.distanceToPoint(p.add(Vec3(0, 0, epsilon))) - f,
-        ).normalize();
-        return grad.scale(sign);
+        const offset = p.sub(this.closestPoint(p));
+        const length = offset.length();
+        if (length === 0) return this.faceNormal;
+        const inside = length < this.radius - 1e-12 * Math.max(1, this.radius);
+        return offset.scale((inside ? -1 : 1) / length);
     }
 
     interceptWithRay(ray) {
@@ -111,22 +114,20 @@ export default class Triangle {
             }
             return [t - epsilon, x, this];
         }
-        const maxIte = 20;
-        const epsilon = 1e-3;
-        let p = ray.init;
-        let t = this.distanceToPoint(p);
-        let minT = t;
+        const maxIte = 256;
+        const epsilon = 1e-5;
+        let t = 0;
+        const inside = this.distanceToPoint(ray.init) < 0;
+        let previousDistance = Infinity;
         for (let i = 0; i < maxIte; i++) {
-            p = ray.trace(t);
+            const p = ray.trace(t);
             const d = this.distanceToPoint(p);
-            t += d;
-            if (d < epsilon) {
+            if (Math.abs(d) < epsilon) {
                 return [t, p, this];
             }
-            if (d > minT) {
-                break;
-            }
-            minT = d;
+            if (!inside && d > previousDistance) return;
+            previousDistance = d;
+            t += Math.abs(d);
         }
         return;
     }
@@ -143,6 +144,7 @@ export default class Triangle {
         return {
             type: Triangle.name,
             name: this.name,
+            radius: this.radius,
             emissive: this.emissive,
             colors: this.colors.map(x => x.toArray()),
             texCoords: this.texCoords.map(x => x.toArray()),
@@ -158,6 +160,7 @@ export default class Triangle {
         return Triangle
             .builder()
             .name(json.name)
+            .radius(json.radius ?? 0)
             .emissive(json.emissive)
             .material(MATERIALS[type](...args))
             .colors(...json.colors.map(x => new Color(x)))
