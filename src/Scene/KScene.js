@@ -67,23 +67,7 @@ export default class KScene extends NaiveScene {
         if (this.boundingBoxScene.leafs.length > 0) {
             return this.boundingBoxScene.getElementsNear(p);
         }
-        const initial = [this.boundingBoxScene.left, this.boundingBoxScene.right]
-            .map(x => ({ node: x, distance: x.box.distanceToPoint(p) }));
-        let stack = PQueue.ofArray(initial, (a, b) => a.distance - b.distance);
-        while (stack.length) {
-            const { leaf, node } = stack.pop();
-            if (leaf) return leaf.getElemNear(p);
-            if (node.leafs.length > 0) {
-                for (let i = 0; i < node.leafs.length; i++) {
-                    const leaf = node.leafs[i];
-                    stack.push({ leaf, distance: leaf.box.distanceToPoint(p) })
-                }
-            }
-            const children = [node.left, node.right]
-                .filter(x => x)
-                .map(x => ({ node: x, distance: x.box.distanceToPoint(p) }));
-            children.forEach(c => stack.push(c));
-        }
+        return this.boundingBoxScene.getNearest(p).element;
     }
 
     getElementsInBox(box) {
@@ -203,20 +187,22 @@ class Node {
         return this;
     }
 
-    interceptWithRay(ray) {
+    interceptWithRay(ray, maxT = Number.MAX_VALUE) {
         if (this.leafs.length > 0) {
-            return leafsInterceptWithRay(this.leafs, ray);
+            return leafsInterceptWithRay(this.leafs, ray, maxT);
         }
         const leftT = this.left?.box?.interceptWithRay(ray)?.[0] ?? Number.MAX_VALUE;
         const rightT = this.right?.box?.interceptWithRay(ray)?.[0] ?? Number.MAX_VALUE;
-        if (leftT === Number.MAX_VALUE && rightT === Number.MAX_VALUE) return;
+        // reject branches that start after the best hit found so far
+        if (leftT >= maxT && rightT >= maxT) return;
         const first = leftT <= rightT ? this.left : this.right;
         const second = leftT > rightT ? this.left : this.right;
         const secondT = Math.max(leftT, rightT);
-        const firstHit = first.interceptWithRay(ray);
-        if (firstHit && firstHit[0] < secondT) return firstHit;
-        const secondHit = second.interceptWithRay(ray);
-        return secondHit && secondHit[0] < (firstHit?.[0] ?? Number.MAX_VALUE) ? secondHit : firstHit;
+        const firstHit = first.interceptWithRay(ray, maxT);
+        const bestT = firstHit?.[0] ?? maxT;
+        if (bestT <= secondT) return firstHit;
+        const secondHit = second.interceptWithRay(ray, bestT);
+        return secondHit ?? firstHit;
     }
 
     distanceToPoint(p) {
@@ -249,6 +235,25 @@ class Node {
         const children = [this.left, this.right];
         const index = argmin(children, n => n.box.center.sub(p).length());
         return children[index].getElementsNear(p);
+    }
+
+    getNearest(p, nearest = { element: undefined, distance: Number.MAX_VALUE }) {
+        if (this.leafs.length > 0) {
+            for (let i = 0; i < this.leafs.length; i++) {
+                const distance = this.leafs[i].distanceToPoint(p);
+                if (distance < nearest.distance) nearest = { element: this.leafs[i].element, distance };
+            }
+            return nearest;
+        }
+        // box distance is a lower bound of the distance to any element inside it
+        const leftBound = this.left.box.distanceToPoint(p);
+        const rightBound = this.right.box.distanceToPoint(p);
+        const first = leftBound <= rightBound ? this.left : this.right;
+        const second = leftBound > rightBound ? this.left : this.right;
+        const secondBound = Math.max(leftBound, rightBound);
+        if (Math.min(leftBound, rightBound) < nearest.distance) nearest = first.getNearest(p, nearest);
+        if (secondBound < nearest.distance) nearest = second.getNearest(p, nearest);
+        return nearest;
     }
 
     getNodeNear(p) {
@@ -374,8 +379,8 @@ function clusterLeafs(box, leafs, it = 10) {
 }
 
 
-function leafsInterceptWithRay(leafs, ray) {
-    let closestDistance = Number.MAX_VALUE;
+function leafsInterceptWithRay(leafs, ray, maxT = Number.MAX_VALUE) {
+    let closestDistance = maxT;
     let closest;
     for (let i = 0; i < leafs.length; i++) {
         const hit = leafs[i].interceptWithRay(ray);

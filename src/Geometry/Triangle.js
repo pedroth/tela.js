@@ -26,6 +26,8 @@ export default class Triangle {
         const v = this.tangents[1];
         const cross = u.cross(v);
         this.faceNormal = Number.isFinite(cross) ? Vec3(0, 0, cross) : cross?.normalize();
+        // precomputed edge normals (inside test), they only depend on the triangle
+        this.edgeNormals = this.edges.map(edge => this.faceNormal.cross(edge));
 
         // precompute inverse of matrix [u, v]^T [u, v]
         const a = u.dot(u);
@@ -108,8 +110,7 @@ export default class Triangle {
             for (let i = 0; i < this.positions.length; i++) {
                 const xi = this.positions[i];
                 const u = x.sub(xi);
-                const ni = n.cross(this.edges[i]);
-                const dot = ni.dot(u);
+                const dot = this.edgeNormals[i].dot(u);
                 if (dot < 0) return;
             }
             return [t - epsilon, x, this];

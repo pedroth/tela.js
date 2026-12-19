@@ -64,7 +64,7 @@ async (canvas) => {
 
     loop(async ({ dt }) => {
         (await camera.rayMapParallel(render).to(canvas, {scene})).paint(); // parallel
-        // camera.normalShot(scene).to(canvas); // single core
+        // camera.normalShot(scene).to(canvas).paint(); // single core
         logger.print(`UD, FPS: ${(1 / dt).toFixed(2)}`);
     }).play()
 }
